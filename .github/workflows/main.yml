@@ -22,7 +22,7 @@ jobs:
           EOF
           cat > app/build.gradle <<'EOF'
           plugins{id 'com.android.application'}
-          android{namespace 'com.alex.scanner';compileSdk 34;defaultConfig{applicationId 'com.alex.scanner';minSdk 26;targetSdk 34;versionCode 2;versionName '2.0'}}
+          android{namespace 'com.alex.scanner';compileSdk 34;defaultConfig{applicationId 'com.alex.scanner';minSdk 26;targetSdk 34;versionCode 3;versionName '3.0'}}
           EOF
           cat > app/src/main/AndroidManifest.xml <<'EOF'
           <?xml version="1.0" encoding="utf-8"?>
@@ -43,7 +43,7 @@ jobs:
            public void onCreate(Bundle b){super.onCreate(b);
             LinearLayout l=new LinearLayout(this);l.setOrientation(1);l.setPadding(50,80,50,50);l.setBackgroundColor(Color.rgb(8,12,20));
             TextView t=new TextView(this);t.setText("ALEX SCANNER");t.setTextColor(Color.rgb(0,230,160));t.setTextSize(32);t.setGravity(17);l.addView(t);
-            TextView s=new TextView(this);s.setText("1. Da permiso flotante\n2. Inicia scan y acepta compartir pantalla\n3. Ve a tu grafico y toca SCAN");s.setTextColor(Color.WHITE);s.setTextSize(17);s.setPadding(0,40,0,40);l.addView(s);
+            TextView s=new TextView(this);s.setText("Senal solo con 90/100 o mas\n1. Da permiso flotante\n2. Inicia scan y acepta compartir pantalla\n3. Ve a tu grafico y toca SCAN");s.setTextColor(Color.WHITE);s.setTextSize(17);s.setPadding(0,40,0,40);l.addView(s);
             Button a=new Button(this);a.setText("DAR PERMISO");a.setOnClickListener(v->startActivity(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,Uri.parse("package:"+getPackageName()))));l.addView(a);
             Button c=new Button(this);c.setText("INICIAR SCAN");c.setOnClickListener(v->{if(!Settings.canDrawOverlays(this)){Toast.makeText(this,"Primero da permiso flotante",1).show();return;}
              MediaProjectionManager m=(MediaProjectionManager)getSystemService(MEDIA_PROJECTION_SERVICE);startActivityForResult(m.createScreenCaptureIntent(),7);});l.addView(c);
@@ -55,7 +55,7 @@ jobs:
           cat > app/src/main/java/com/alex/scanner/OverlayService.java <<'EOF'
           package com.alex.scanner;
           import android.app.*;import android.content.*;import android.graphics.*;import android.hardware.display.*;import android.media.*;import android.media.projection.*;import android.os.*;import android.util.DisplayMetrics;import android.view.*;import android.widget.*;
-          import java.nio.ByteBuffer;
+          import java.nio.ByteBuffer;import java.util.*;
           public class OverlayService extends Service{
            WindowManager wm;LinearLayout panel;TextView score,sig,qual,pat,wins;Button scan;View line;
            MediaProjection proj;ImageReader reader;VirtualDisplay vd;int W,H,winc=0,lossc=0;Handler h=new Handler(Looper.getMainLooper());
@@ -81,7 +81,7 @@ jobs:
             TextView x=tv("  X  ",18,Color.RED);x.setOnClickListener(v->stopSelf());top.addView(x);panel.addView(top);
             panel.addView(tv("ALEX SCANNER",13,Color.rgb(0,230,160)));
             score=tv("--/100",42,Color.WHITE);panel.addView(score);
-            sig=tv("WAIT",30,Color.YELLOW);panel.addView(sig);
+            sig=tv("SIN SENAL",26,Color.YELLOW);panel.addView(sig);
             qual=tv("CALIDAD: -",15,Color.WHITE);panel.addView(qual);
             pat=tv("PATRON: Sin patron",15,Color.LTGRAY);panel.addView(pat);
             LinearLayout wl=new LinearLayout(this);
@@ -112,35 +112,59 @@ jobs:
             Image.Plane pl=im.getPlanes()[0];ByteBuffer buf=pl.getBuffer();int ps=pl.getPixelStride(),rs=pl.getRowStride();
             Bitmap b=Bitmap.createBitmap(rs/ps,H,Bitmap.Config.ARGB_8888);b.copyPixelsFromBuffer(buf);im.close();
             return Bitmap.createBitmap(b,0,0,W,H);}
+           boolean isG(int c){int r=Color.red(c),g=Color.green(c),b=Color.blue(c);return g>100&&g>r+30&&g>b+15;}
+           boolean isR(int c){int r=Color.red(c),g=Color.green(c),b=Color.blue(c);return r>120&&r>g+40&&r>b+25;}
+           void noSignal(int sc,String p){score.setText(sc+"/100");sig.setText("SIN SENAL");sig.setTextColor(Color.YELLOW);
+            qual.setText("CALIDAD: "+(sc>=75?"MEDIA":"BAJA"));pat.setText("PATRON: "+p);}
            void analyze(Bitmap b){
-            if(b==null){sig.setText("WAIT");pat.setText("PATRON: No pude ver pantalla");return;}
-            int x0=(int)(W*0.02),x1=(int)(W*0.72),y0=(int)(H*0.24),y1=(int)(H*0.80),bins=24;
-            double[] cen=new double[bins],top=new double[bins],bot=new double[bins];int[] gr=new int[bins],rd=new int[bins];
-            for(int i=0;i<bins;i++){long sy=0,cnt=0;top[i]=1e9;bot[i]=-1;
-             int bx0=x0+(x1-x0)*i/bins,bx1=x0+(x1-x0)*(i+1)/bins;
-             for(int x=bx0;x<bx1;x+=3)for(int y=y0;y<y1;y+=3){int c=b.getPixel(x,y),r=Color.red(c),g=Color.green(c),bl=Color.blue(c);
-              boolean isG=g>110&&g>r+35&&g>bl+20,isR=r>130&&r>g+45&&r>bl+30;
-              if(isG||isR){sy+=y;cnt++;if(y<top[i])top[i]=y;if(y>bot[i])bot[i]=y;if(isG)gr[i]++;else rd[i]++;}}
-             cen[i]=cnt>20?(double)sy/cnt:Double.NaN;}
-            int first=-1,last=-1;for(int i=0;i<bins;i++)if(!Double.isNaN(cen[i])){if(first<0)first=i;last=i;}
-            if(first<0||last-first<5){score.setText("50/100");sig.setText("WAIT");sig.setTextColor(Color.YELLOW);qual.setText("CALIDAD: BAJA");pat.setText("PATRON: Sin velas visibles");return;}
-            double trend=(cen[first]-cen[last])/(H*0.30);
-            int gL=0,rL=0;for(int i=Math.max(first,last-5);i<=last;i++){gL+=gr[i];rL+=rd[i];}
-            double colorRatio=(gL-rL)/(double)Math.max(1,gL+rL);
-            double mid=(cen[Math.max(first,last-6)]-cen[last])/(H*0.20);
-            double raw=50+trend*28+colorRatio*22+mid*18;
-            int sc=(int)Math.max(5,Math.min(95,Math.round(raw)));
+            if(b==null){noSignal(0,"No pude ver pantalla");return;}
+            int x0=(int)(W*0.02),x1=(int)(W*0.72),y0=(int)(H*0.28),y1=(int)(H*0.80);
+            // Agrupar columnas de color en velas: cada vela = {top,bot,bodyTop,bodyBot,green?1:0,centro}
+            List<double[]> cs=new ArrayList<>();
+            int start=-1,gap=0;
+            for(int x=x0;x<=x1;x+=2){
+             int cnt=0;for(int y=y0;y<y1;y+=3){int c=b.getPixel(x,y);if(isG(c)||isR(c))cnt++;}
+             if(cnt>4){if(start<0)start=x;gap=0;}
+             else if(start>=0){gap+=2;
+              if(gap>6||x>=x1){int end=x-gap;addCandle(b,cs,start,end,y0,y1);start=-1;gap=0;}}}
+            if(cs.size()<6){noSignal(40,"Pocas velas visibles ("+cs.size()+")");return;}
+            int n=cs.size();double[] last=cs.get(n-1),prev=cs.get(n-2),prev2=cs.get(n-3);
+            double trend=cs.get(Math.max(0,n-9))[5]-last[5]; // positivo = precio subiendo
+            double avg=0;for(double[] c:cs)avg+=c[3]-c[2];avg/=n;
+            double body=last[3]-last[2],range=last[1]-last[0];
+            double upWick=last[2]-last[0],dnWick=last[1]-last[3];
+            boolean green=last[4]==1,prevGreen=prev[4]==1;
+            String pattern="Sin patron claro";int dir=0,base=45;
+            if(range>0&&body<range*0.15){pattern="Doji - indecision";base=50;}
+            else if(last[0]>=prev[0]&&last[1]<=prev[1]){pattern="Barra interna - espera ruptura";base=55;}
+            else if(!prevGreen&&green&&last[2]<=prev[2]&&last[3]>=prev[3]){pattern="Envolvente alcista";dir=1;base=72;}
+            else if(prevGreen&&!green&&last[2]<=prev[2]&&last[3]>=prev[3]){pattern="Envolvente bajista";dir=-1;base=72;}
+            else if(dnWick>body*2&&dnWick>upWick*2){pattern="Pin / martillo alcista";dir=1;base=70;}
+            else if(upWick>body*2&&upWick>dnWick*2){pattern="Pin bajista / rechazo";dir=-1;base=70;}
+            else if(green&&prevGreen&&prev2[4]==1&&last[5]<prev[5]&&prev[5]<prev2[5]){pattern="Tres velas verdes seguidas";dir=1;base=66;}
+            else if(!green&&!prevGreen&&prev2[4]==0&&last[5]>prev[5]&&prev[5]>prev2[5]){pattern="Tres velas rojas seguidas";dir=-1;base=66;}
+            else if(body>avg*1.4){pattern=green?"Vela verde fuerte":"Vela roja fuerte";dir=green?1:-1;base=62;}
+            int sc=base;
+            if(dir!=0&&Math.signum(trend)==dir)sc+=14;          // tendencia a favor
+            if(dir!=0&&((dir==1&&green)||(dir==-1&&!green)))sc+=8; // color confirma
+            if(body>avg*1.2)sc+=6;                              // cuerpo grande
+            if(dir!=0&&Math.signum(trend)!=dir&&Math.abs(trend)>H*0.08)sc-=12; // contra tendencia
+            sc=Math.max(5,Math.min(98,sc));
+            if(dir==0||sc<90){noSignal(sc,pattern);return;}
             score.setText(sc+"/100");
-            String s=sc>=62?"BUY":sc<=38?"SELL":"WAIT";
-            sig.setText(s);sig.setTextColor(s.equals("BUY")?Color.GREEN:s.equals("SELL")?Color.RED:Color.YELLOW);
-            int dist=Math.abs(sc-50);qual.setText("CALIDAD: "+(dist>=25?"ALTA":dist>=13?"MEDIA":"BAJA"));
-            double rangeLast=bot[last]-top[last],rangePrev=bot[last-1]-top[last-1];
-            String p;
-            if(rangePrev>0&&rangeLast<rangePrev*0.55)p="Barra interna";
-            else if(rangeLast>H*0.16)p="Barra pin / rechazo";
-            else if(Math.abs(trend)>0.25)p="Tendencia "+(trend>0?"SUBE":"BAJA");
-            else p="Sin patron claro";
-            pat.setText("PATRON: "+p);}
+            sig.setText(dir==1?"BUY":"SELL");sig.setTextColor(dir==1?Color.GREEN:Color.RED);
+            qual.setText("CALIDAD: ALTA");pat.setText("PATRON: "+pattern);}
+           void addCandle(Bitmap b,List<double[]> cs,int x0,int x1,int y0,int y1){
+            if(x1-x0<3||x1-x0>60)return;
+            int top=99999,bot=-1,g=0,r=0;long sy=0,cnt=0;
+            int[] rowCnt=new int[y1-y0];
+            for(int x=x0;x<=x1;x+=2)for(int y=y0;y<y1;y+=2){int c=b.getPixel(x,y);
+             if(isG(c)||isR(c)){if(y<top)top=y;if(y>bot)bot=y;sy+=y;cnt++;rowCnt[y-y0]++;if(isG(c))g++;else r++;}}
+            if(cnt<30||bot-top<18)return;
+            int maxRow=0;for(int v:rowCnt)maxRow=Math.max(maxRow,v);
+            int bTop=top,bBot=bot;boolean found=false;
+            for(int y=y0;y<y1;y++)if(rowCnt[y-y0]>=maxRow*0.6){if(!found){bTop=y;found=true;}bBot=y;}
+            cs.add(new double[]{top,bot,bTop,bBot,g>=r?1:0,(double)sy/cnt});}
            public void onDestroy(){try{if(panel!=null)wm.removeView(panel);}catch(Exception e){}
             try{if(vd!=null)vd.release();if(proj!=null)proj.stop();}catch(Exception e){}super.onDestroy();}
           }
